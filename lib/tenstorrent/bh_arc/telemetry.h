@@ -499,7 +499,23 @@ typedef union {
 /* Not a real tag, signifies the last tag in the list.
  * MUST be incremented if new tags are defined.
  */
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+/* Signed virtual frequencies in kHz. The command includes the release ramp. */
+#define TAG_GALAXY_PI_KHZ 81
+#define TAG_GALAXY_COMMAND_KHZ 82
+/* Bits [15:0]: Galaxy ceiling in MHz (0 before first sample).
+ * Bits [31:16]: original target in MHz before applying the Galaxy ceiling.
+ */
+#define TAG_GALAXY_AICLK 83
+/* Bits [15:0]: requested duty in basis points. Bits [23:16]: latched ON time in ms.
+ * Bits [31:24]: PWM period in ms.
+ */
+#define TAG_GALAXY_PWM 84
+#define TAG_GALAXY_POWER_STATE 85
+#define TAG_COUNT 86
+#else
 #define TAG_COUNT 81
+#endif
 
 /* Telemetry tags are at offset `tag` in the telemetry buffer */
 #define TELEM_OFFSET(tag) (tag)

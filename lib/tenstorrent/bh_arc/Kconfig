@@ -120,6 +120,39 @@ config TT_GALAXY_POWER_TIMEOUT_MS
 	default 5000
 	range 1 60000
 
+config TT_GALAXY_POWER_NOP_RANGE_MHZ
+	int "Virtual frequency range below Fmin for Galaxy NOP control"
+	default 200
+	range 1 1000
+	help
+	  Virtual frequency reduction from zero to full NOP duty. Calibrate
+	  against measured Galaxy power. It does not change the physical Fmin.
+
+config TT_GALAXY_POWER_NOP_PWM_PERIOD_MS
+	int "Galaxy NOP PWM period in milliseconds"
+	default 20
+	range 2 100
+	help
+	  PWM runs on the nominal 1 ms DVFS worker. Each period has one slot
+	  per millisecond. Validate pulse visibility and power ripple on hardware.
+
+config TT_GALAXY_POWER_FAILSAFE_NOP_DUTY
+	int "Minimum Galaxy NOP duty percent after BMC timeout"
+	default 60
+	range 1 100
+	help
+	  Applied at Fmin after previously valid communication expires.
+	  Rounded up to a whole PWM slot. Calibrate on Galaxy hardware.
+
+config TT_GALAXY_POWER_RELEASE_RATE_MHZ_PER_SEC
+	int "Galaxy recovery relaxation rate in virtual MHz per second"
+	default 100
+	range 1 10000
+	help
+	  Limit how quickly Galaxy releases its own restriction after a
+	  protection override or BMC timeout. Stronger demand is immediate.
+	  Calibrate this rate on Galaxy hardware.
+
 endif # TT_GALAXY_POWER_CONTROLLER
 
 config TT_BH_ARC_WDT_FEED_INTERVAL

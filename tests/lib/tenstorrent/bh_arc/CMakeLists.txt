@@ -4,9 +4,11 @@ cmake_minimum_required(VERSION 3.20.0)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(bh_arc)
 
-if(CONFIG_TT_GALAXY_POWER_CONTROLLER)
+# Keep the Galaxy integration test in its own image because it provisions the PI.
+if(CONFIG_TT_GALAXY_POWER_CONTROLLER AND NOT TT_GALAXY_POWER_REGRESSION)
     set(app_sources src/galaxy_power.c src/reg_mock.c)
-    target_link_options(app PUBLIC -Wl,--wrap=tt_bh_fwtable_get_board_type)
+    target_link_options(app PUBLIC -Wl,--wrap=tt_bh_fwtable_get_board_type
+                                   -Wl,--wrap=ReadTelemetryInternal)
 else()
     file(GLOB app_sources src/*.c)
     list(REMOVE_ITEM app_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/galaxy_power.c")
@@ -18,7 +20,7 @@ target_include_directories(app PRIVATE ../../../../lib/tenstorrent/bh_arc)
 target_include_directories(app PRIVATE ../../../../soc/tenstorrent/tt_blackhole/include)
 
 # ───── Paths to inputs and tools ─────────────────────────────────────────
-set(TTSF_ROOT     "${ZEPHYR_BASE}/../tt-system-firmware")
+set(TTSF_ROOT     "${ZEPHYR_TT_SYSTEM_FIRMWARE_MODULE_DIR}")
 set(PROTO_DIR     "${TTSF_ROOT}/drivers/misc/bh_fwtable/spirom_protobufs")
 set(TXT_DIR       "${TTSF_ROOT}/boards/tenstorrent/tt_blackhole/spirom_data_tables/P150B")
 set(ENC_SCRIPT    "${TTSF_ROOT}/scripts/encode_spirom_bins.py")

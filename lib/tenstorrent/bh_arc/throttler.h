@@ -11,6 +11,23 @@
 
 void InitThrottlers(void);
 void CalculateThrottlers(void);
+void SetGalaxyKernelThrottle(bool enable);
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+struct kernel_throttle_status {
+	bool available;
+	bool protection_nops;
+	bool galaxy_nops;
+	bool effective_nops;
+};
+
+struct kernel_throttle_status GetKernelThrottleStatus(void);
+void BeginKernelThrottleDvfs(void);
+void EndKernelThrottleDvfs(void);
+void BeginKernelThrottleReset(void);
+void EndKernelThrottleReset(void);
+void SetKernelThrottleTensixEnabled(bool enable);
+#endif
+
 int32_t Dm2CmSetBoardPowerLimit(const uint8_t *data, uint8_t size);
 uint8_t ThrottlerSetKernelThrottlerEnabled(uint32_t enabled);
 uint8_t ThrottlerSetKernelThrottlerStopFreq(uint32_t frequency);

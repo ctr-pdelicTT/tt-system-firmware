@@ -18,6 +18,7 @@
 #include "status_reg.h"
 #include "tensix.h"
 #include "tensix_init.h"
+#include "throttler.h"
 #include "aiclk_ppm.h"
 #include "bh_reset.h"
 
@@ -210,6 +211,9 @@ static __maybe_unused uint8_t ToggleTensixReset(const union request *req, struct
 	ARG_UNUSED(req);
 	ARG_UNUSED(rsp);
 
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	BeginKernelThrottleReset();
+#endif
 	for (uint32_t i = 0; i < TENSIX_NUM_RESET_BANKS; i++) {
 		(void)reset_tt_bh_lines_assert(tensix_reset_dev, i * TT_BH_RESET_BANK_STRIDE,
 					       UINT32_MAX);
@@ -220,6 +224,9 @@ static __maybe_unused uint8_t ToggleTensixReset(const union request *req, struct
 						 UINT32_MAX);
 	}
 
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	EndKernelThrottleReset();
+#endif
 	return 0;
 }
 
@@ -253,6 +260,9 @@ static __maybe_unused uint8_t ToggleSingleTensixReset(const union request *req,
 	uint32_t bank_offset = (tensix_index / 32) * TT_BH_RESET_BANK_STRIDE;
 	uint8_t bit_index = tensix_index % 32;
 
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	BeginKernelThrottleReset();
+#endif
 	SetAiclkResetSafe(true);
 
 	/* RISC reset assert */
@@ -298,6 +308,9 @@ static __maybe_unused uint8_t ToggleSingleTensixReset(const union request *req,
 		SetSingleTileClockGate(noc_x, noc_y, true);
 	}
 
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	EndKernelThrottleReset();
+#endif
 	rsp->data[0] = 0;
 	return 0;
 }
@@ -315,6 +328,9 @@ REGISTER_MESSAGE(TT_SMC_MSG_TOGGLE_SINGLE_TENSIX_RESET, ToggleSingleTensixReset)
  */
 static __maybe_unused uint8_t ReinitTensix(const union request *req, struct response *rsp)
 {
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	BeginKernelThrottleReset();
+#endif
 	ClearNocTranslation();
 	/* We technically don't have to re-program the entire NOC (only the Tensix NOC portions),
 	 * but it's simpler to reuse the same functions to re-program all of it.
@@ -325,6 +341,9 @@ static __maybe_unused uint8_t ReinitTensix(const union request *req, struct resp
 		InitNocTranslationFromHarvesting();
 	}
 
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	EndKernelThrottleReset();
+#endif
 	return 0;
 }
 #ifndef CONFIG_TT_SMC_RECOVERY

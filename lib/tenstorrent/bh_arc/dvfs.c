@@ -53,6 +53,9 @@ static void atomic_max_u32(atomic_t *target, uint32_t value)
 
 void DVFSChange(void)
 {
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	BeginKernelThrottleDvfs();
+#endif
 	CalculateThrottlers();
 	CalculateTargAiclk();
 
@@ -64,6 +67,9 @@ void DVFSChange(void)
 	CalculateTargVoltage();
 
 	DecreaseAiclk();
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	EndKernelThrottleDvfs();
+#endif
 	VoltageChange();
 	IncreaseAiclk();
 }

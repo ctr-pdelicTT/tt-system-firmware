@@ -14,6 +14,7 @@
 #include "telemetry.h"
 #include "gddr.h"
 #include "tensix_state_msg.h"
+#include "throttler.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -200,6 +201,9 @@ int32_t set_tensix_enable(bool enable)
 	uint8_t x;
 	uint8_t y;
 
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	BeginKernelThrottleReset();
+#endif
 	GetEnabledTensix(&x, &y);
 
 	volatile uint32_t *noc_regs = SetupNiuTlb(kTlbIndex, x, y, 0);
@@ -217,6 +221,11 @@ int32_t set_tensix_enable(bool enable)
 	struct tensix_state_msg tensix_state = {enable};
 
 	zbus_chan_pub(&tensix_state_chan, &tensix_state, K_NO_WAIT);
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	/* Keep the command destination consistent even if the notification fails. */
+	SetKernelThrottleTensixEnabled(enable);
+	EndKernelThrottleReset();
+#endif
 
 	return 0;
 }
@@ -775,6 +784,9 @@ static uint8_t debug_noc_translation_handler(const union request *req, struct re
 	if (bad_gddr >= NUM_GDDR && bad_gddr != NO_BAD_GDDR) {
 		return -EINVAL;
 	}
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	BeginKernelThrottleReset();
+#endif
 	ClearNocTranslation();
 
 	ProgramBroadcastExclusion(bad_tensix_cols);
@@ -794,6 +806,9 @@ static uint8_t debug_noc_translation_handler(const union request *req, struct re
 		InitNocTranslation(pcie_instance, bad_tensix_cols, bad_gddr, skip_eth);
 	}
 
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	EndKernelThrottleReset();
+#endif
 	return 0;
 }
 

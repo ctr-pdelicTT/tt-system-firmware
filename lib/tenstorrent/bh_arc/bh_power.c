@@ -18,6 +18,7 @@
 #include "aiclk_ppm.h"
 #include "gddr.h"
 #include "bh_reset.h"
+#include "throttler.h"
 
 LOG_MODULE_REGISTER(power, CONFIG_TT_APP_LOG_LEVEL);
 static const struct device *pll4 = DEVICE_DT_GET_OR_NULL(DT_NODELABEL(pll4));
@@ -78,6 +79,10 @@ static int32_t apply_power_settings(const struct power_setting_rqst *power_setti
 	if (power_setting->power_flags_valid > BH_POWER_DOMAIN_TENSIX) {
 		bool reset_hit = false;
 
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+		BeginKernelThrottleReset();
+#endif
+
 		/*We track whether or not the tensix is already clock gated because
 		 *we can't send the reset message with the clocks gated. So, only reset the tensix
 		 *cores if the tensix is not clock gated.
@@ -92,6 +97,10 @@ static int32_t apply_power_settings(const struct power_setting_rqst *power_setti
 		ret = set_tensix_enable(power_setting->power_flags_bitfield.tensix_enable);
 		power_state[BH_POWER_DOMAIN_TENSIX] =
 			power_setting->power_flags_bitfield.tensix_enable;
+
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+		EndKernelThrottleReset();
+#endif
 
 		/*Note, if we're turning on the tensixes, we don't take them out of reset,
 		 *we just lift the clock gating.
