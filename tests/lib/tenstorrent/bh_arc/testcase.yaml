@@ -3,3 +3,54 @@ tests:
     platform_allow: native_sim
     extra_args: DTC_OVERLAY_FILE=app.overlay
     tags: bh_arc
+  lib.tenstorrent.bh_arc.galaxy_power:
+    platform_allow: native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64
+    extra_args: DTC_OVERLAY_FILE=app.overlay
+    extra_configs:
+      - CONFIG_TT_GALAXY_POWER_CONTROLLER=y
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=1000
+    tags: bh_arc
+  lib.tenstorrent.bh_arc.galaxy_compat:
+    platform_allow: native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64
+    extra_args:
+      - DTC_OVERLAY_FILE=app.overlay
+      - TT_GALAXY_POWER_REGRESSION=ON
+    extra_configs:
+      - CONFIG_TT_GALAXY_POWER_CONTROLLER=y
+    tags: bh_arc
+  lib.tenstorrent.bh_arc.galaxy_fixed_nop:
+    platform_allow: native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64
+    extra_args: DTC_OVERLAY_FILE=app.overlay
+    extra_configs:
+      - CONFIG_TT_GALAXY_POWER_CONTROLLER=y
+      - CONFIG_TT_GALAXY_POWER_FIXED_NOP_TEST=y
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=1000
+    tags: bh_arc
+  lib.tenstorrent.bh_arc.galaxy_fixed_nop_0:
+    platform_allow: native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64
+    extra_args: DTC_OVERLAY_FILE=app.overlay
+    extra_configs:
+      - CONFIG_TT_GALAXY_POWER_CONTROLLER=y
+      - CONFIG_TT_GALAXY_POWER_FIXED_NOP_TEST=y
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=1000
+      - CONFIG_TT_GALAXY_POWER_FIXED_NOP_TEST_DUTY=0
+    tags: bh_arc
+  lib.tenstorrent.bh_arc.galaxy_fixed_nop_100:
+    platform_allow: native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64
+    extra_args: DTC_OVERLAY_FILE=app.overlay
+    extra_configs:
+      - CONFIG_TT_GALAXY_POWER_CONTROLLER=y
+      - CONFIG_TT_GALAXY_POWER_FIXED_NOP_TEST=y
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=1000
+      - CONFIG_TT_GALAXY_POWER_FIXED_NOP_TEST_DUTY=100
+    tags: bh_arc

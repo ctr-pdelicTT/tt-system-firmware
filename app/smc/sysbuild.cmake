@@ -241,6 +241,9 @@ if(PROD_NAME MATCHES "^P300")
     DEPENDS ${OUTPUT_FWBUNDLE_LEFT} ${OUTPUT_FWBUNDLE_RIGHT})
 else()
   set(OUTPUT_BOOTFS ${CMAKE_BINARY_DIR}/tt_boot_fs.hex)
+  if("${BOARD_REVISION}" STREQUAL "galaxy_revc")
+    list(APPEND BOOTFS_DEPS ${OUTPUT_FILE})
+  endif()
   add_bootfs_and_fwbundle(
     ${BUNDLE_VERSION_STRING}
     ${CMAKE_BINARY_DIR}/tt_boot_fs.yaml

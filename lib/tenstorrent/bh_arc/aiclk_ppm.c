@@ -5,8 +5,10 @@
  */
 
 #include "aiclk_ppm.h"
+#include "asic_state.h"
 #include "cat.h"
 #include "dvfs.h"
+#include "galaxy_power.h"
 #include "telemetry.h"
 #include "throttler.h"
 #include "voltage.h"
@@ -53,6 +55,11 @@ typedef struct {
 	uint32_t host_requested_fmin; /* Host-requested minimum frequency floor, 0 = disabled */
 	uint32_t forced_freq; /* in MHz, a value of zero means disabled. */
 	bool reset_safe;      /* cap to reset-safe frequency after forced frequency is applied */
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	struct galaxy_power_limits galaxy_limits;
+	uint32_t galaxy_original_freq;
+	bool galaxy_host_floor_conflict;
+#endif
 	uint32_t sweep_en;    /* a value of one means enabled, otherwise disabled. */
 	uint32_t sweep_low;   /* in MHz */
 	uint32_t sweep_high;  /* in MHz */
@@ -166,30 +173,86 @@ void CalculateTargAiclk(void)
 		aiclk_ppm.targ_freq = AICLK_RESET_SAFE_FREQ;
 	}
 
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	struct galaxy_power_limits limits = galaxy_power_get_limits();
+
+	aiclk_ppm.galaxy_original_freq = aiclk_ppm.targ_freq;
+	aiclk_ppm.galaxy_limits = limits;
+	if (!IS_ENABLED(CONFIG_TT_GALAXY_POWER_FIXED_NOP_TEST)) {
+		/* Apply the system power ceiling after all original AICLK policy. */
+		aiclk_ppm.galaxy_host_floor_conflict =
+			!aiclk_ppm.reset_safe && !aiclk_ppm.sweep_en && !aiclk_ppm.forced_freq &&
+			aiclk_ppm.host_requested_fmin > limits.aiclk_mhz;
+
+		if (aiclk_ppm.targ_freq > limits.aiclk_mhz) {
+			aiclk_ppm.targ_freq = limits.aiclk_mhz;
+			info.reason = limit_reason_galaxy_power;
+			info.arbiter = 0U;
+		}
+	}
+#endif
+
 	aiclk_ppm.lim_arb_info = info;
 	sys_trace_named_event("targ_freq_update", aiclk_ppm.targ_freq,
 			      aiclk_ppm.lim_arb_info.u32_all);
 }
 
+#if defined(CONFIG_ZTEST) && defined(CONFIG_TT_GALAXY_POWER_CONTROLLER)
+__weak int ProgramAiclk(uint32_t freq)
+#else
+static int ProgramAiclk(uint32_t freq)
+#endif
+{
+	return clock_control_set_rate(pll_dev_0, (clock_control_subsys_t)CLOCK_CONTROL_TT_BH_CLOCK_AICLK,
+				      (clock_control_subsys_rate_t)freq);
+}
+
 void DecreaseAiclk(void)
 {
 	if (aiclk_ppm.targ_freq < aiclk_ppm.curr_freq) {
-		clock_control_set_rate(pll_dev_0,
-				       (clock_control_subsys_t)CLOCK_CONTROL_TT_BH_CLOCK_AICLK,
-				       (clock_control_subsys_rate_t)aiclk_ppm.targ_freq);
-		aiclk_ppm.curr_freq = aiclk_ppm.targ_freq;
-		sys_trace_named_event("aiclk_update", aiclk_ppm.curr_freq, aiclk_ppm.targ_freq);
+		int ret = ProgramAiclk(aiclk_ppm.targ_freq);
+
+		if (ret == 0) {
+			aiclk_ppm.curr_freq = aiclk_ppm.targ_freq;
+			sys_trace_named_event("aiclk_update", aiclk_ppm.curr_freq, aiclk_ppm.targ_freq);
+		}
 	}
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	/* Both modes suspend PWM during reset, forced AICLK, sweep or unavailable Tensix.
+	 * The floor indication is diagnostic only. PWM is independent of PLL progress.
+	 */
+	struct kernel_throttle_status nop = GetKernelThrottleStatus();
+	const struct galaxy_power_limits *limits = &aiclk_ppm.galaxy_limits;
+	struct galaxy_power_actuator actuator = {
+		.original_mhz = aiclk_ppm.galaxy_original_freq,
+		.protection_nops = nop.protection_nops,
+		.special_mode = aiclk_ppm.reset_safe || aiclk_ppm.sweep_en ||
+				aiclk_ppm.forced_freq || !nop.available || get_asic_state() != A0State,
+		.host_floor_conflict = aiclk_ppm.galaxy_host_floor_conflict,
+		.floor_programmed = aiclk_ppm.curr_freq == GetAiclkFmin() &&
+				    aiclk_ppm.targ_freq == GetAiclkFmin(),
+	};
+
+	actuator.pwm_available = !actuator.special_mode;
+	actuator.frequency_override = !IS_ENABLED(CONFIG_TT_GALAXY_POWER_FIXED_NOP_TEST) &&
+				      actuator.original_mhz < limits->aiclk_mhz &&
+				      !actuator.special_mode;
+	bool galaxy_on = galaxy_power_update_actuator(limits, &actuator, k_uptime_get());
+
+	SetGalaxyKernelThrottle(galaxy_on);
+#endif
 }
 
 void IncreaseAiclk(void)
 {
 	if (aiclk_ppm.targ_freq > aiclk_ppm.curr_freq) {
-		clock_control_set_rate(pll_dev_0,
-				       (clock_control_subsys_t)CLOCK_CONTROL_TT_BH_CLOCK_AICLK,
-				       (clock_control_subsys_rate_t)aiclk_ppm.targ_freq);
-		aiclk_ppm.curr_freq = aiclk_ppm.targ_freq;
-		sys_trace_named_event("aiclk_update", aiclk_ppm.curr_freq, aiclk_ppm.targ_freq);
+		int ret = ProgramAiclk(aiclk_ppm.targ_freq);
+
+		if (ret == 0) {
+			aiclk_ppm.curr_freq = aiclk_ppm.targ_freq;
+			sys_trace_named_event("aiclk_update", aiclk_ppm.curr_freq,
+					      aiclk_ppm.targ_freq);
+		}
 	}
 }
 

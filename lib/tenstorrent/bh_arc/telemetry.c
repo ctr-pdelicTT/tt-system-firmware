@@ -25,6 +25,7 @@
 
 #ifdef CONFIG_BH_FWTABLE
 #include "aiclk_ppm.h"
+#include "galaxy_power.h"
 #include "cat.h"
 #include "cm2dm_msg.h"
 #include "fan_ctrl.h"
@@ -183,6 +184,13 @@ static struct telemetry_table telemetry_table = {
 		[73] = {TAG_FW_CAPABILITIES_0, TELEM_OFFSET(TAG_FW_CAPABILITIES_0)},
 		[74] = {TAG_FW_ACTIVE_CONFIG_0, TELEM_OFFSET(TAG_FW_ACTIVE_CONFIG_0)},
 		[75] = {TAG_FLASH_JEDEC_ID, TELEM_OFFSET(TAG_FLASH_JEDEC_ID)},
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+		[76] = {TAG_GALAXY_PI_KHZ, TELEM_OFFSET(TAG_GALAXY_PI_KHZ)},
+		[77] = {TAG_GALAXY_COMMAND_KHZ, TELEM_OFFSET(TAG_GALAXY_COMMAND_KHZ)},
+		[78] = {TAG_GALAXY_AICLK, TELEM_OFFSET(TAG_GALAXY_AICLK)},
+		[79] = {TAG_GALAXY_PWM, TELEM_OFFSET(TAG_GALAXY_PWM)},
+		[80] = {TAG_GALAXY_POWER_STATE, TELEM_OFFSET(TAG_GALAXY_POWER_STATE)},
+#endif
 	},
 };
 /* clang-format on */
@@ -519,6 +527,38 @@ static void write_static_telemetry(uint32_t app_version)
 	telemetry[TAG_FW_ACTIVE_CONFIG_0] = active_config.u32_all;
 }
 
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+static void update_galaxy_power_telemetry(void)
+{
+	struct galaxy_power_status status = galaxy_power_get_status();
+	struct kernel_throttle_status nop = GetKernelThrottleStatus();
+	bool ceiling_active = status.limits.aiclk_mhz != UINT32_MAX;
+	uint32_t flags = 0;
+
+	WRITE_BIT(flags, 0, status.have_sample);
+	WRITE_BIT(flags, 1, status.limits.failsafe);
+	WRITE_BIT(flags, 2, status.limits.recovering);
+	WRITE_BIT(flags, 3, status.actuator.frequency_override);
+	WRITE_BIT(flags, 4, nop.protection_nops);
+	WRITE_BIT(flags, 5, nop.galaxy_nops);
+	WRITE_BIT(flags, 6, nop.effective_nops);
+	WRITE_BIT(flags, 7, status.actuator.pwm_available && nop.available);
+	WRITE_BIT(flags, 8, status.actuator.special_mode);
+	WRITE_BIT(flags, 9, status.actuator.host_floor_conflict);
+	WRITE_BIT(flags, 10, status.actuator.floor_programmed);
+	WRITE_BIT(flags, GALAXY_POWER_STATE_FIXED_NOP_TEST_BIT,
+		  IS_ENABLED(CONFIG_TT_GALAXY_POWER_FIXED_NOP_TEST));
+
+	telemetry[TAG_GALAXY_PI_KHZ] = (uint32_t)status.pi_khz;
+	telemetry[TAG_GALAXY_COMMAND_KHZ] = (uint32_t)status.command_khz;
+	telemetry[TAG_GALAXY_AICLK] = (ceiling_active ? status.limits.aiclk_mhz : 0U) |
+				     (status.actuator.original_mhz << 16);
+	telemetry[TAG_GALAXY_PWM] = status.limits.duty_bp | ((uint32_t)status.pwm_on_ms << 16) |
+				   ((uint32_t)CONFIG_TT_GALAXY_POWER_NOP_PWM_PERIOD_MS << 24);
+	telemetry[TAG_GALAXY_POWER_STATE] = flags;
+}
+#endif
+
 static void update_telemetry(void)
 {
 	SetPostCode(POST_CODE_SRC_CMFW, POST_CODE_TELEMETRY_START);
@@ -612,6 +652,9 @@ static void update_telemetry(void)
 	telemetry[TAG_GDDR_EAST_IO_POWER] = telemetry_internal_data.gddr_io_power_east;
 	telemetry[TAG_NOP_START_COUNT] = GetStartNOPCount();
 	telemetry[TAG_NOP_ON_DURATION] = GetNOPOnDuration(telem_update_interval);
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	update_galaxy_power_telemetry();
+#endif
 	telemetry[TAG_TIMER_HEARTBEAT]++; /* Incremented every time the timer is called */
 	SetPostCode(POST_CODE_SRC_CMFW, POST_CODE_TELEMETRY_END);
 }

@@ -165,9 +165,26 @@ static void SetThrottlerLimit(ThrottlerId id, float limit)
 	throttler[id].limit = clamped_limit;
 }
 
+static struct k_spinlock kernel_throttle_lock;
+static bool protection_kernel_nops;
+static bool galaxy_kernel_nops;
 static uint32_t throttle_counter;
 static const uint32_t kKernelThrottleAddress = 0x10;
 static bool tensixes_enabled = true;
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+static bool kernel_throttle_initialized;
+static unsigned int kernel_throttle_reset_depth;
+static unsigned int kernel_throttle_dvfs_depth;
+#endif
+
+static bool KernelThrottleAvailable(void)
+{
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	return tensixes_enabled && kernel_throttle_initialized && kernel_throttle_reset_depth == 0;
+#else
+	return tensixes_enabled;
+#endif
+}
 
 static uint32_t nop_on_since_ms;      /* uptime when NOP last turned on */
 static uint32_t nop_on_accum_ms;      /* total ms NOP's been on until now */
@@ -178,7 +195,7 @@ static void BroadcastKernelThrottleState(void)
 	const uint8_t kNocRing = 0;
 	const uint8_t kNocTlb = 1;
 
-	if (tensixes_enabled) {
+	if (KernelThrottleAvailable()) {
 		sys_trace_named_event("kernel_throttle", throttle_counter & 1, 0);
 		NOC2AXITensixBroadcastTlbSetup(kNocRing, kNocTlb, kKernelThrottleAddress,
 					       kNoc2AxiOrderingStrict);
@@ -188,25 +205,42 @@ static void BroadcastKernelThrottleState(void)
 
 static void InitKernelThrottling(void)
 {
+	k_spinlock_key_t key = k_spin_lock(&kernel_throttle_lock);
+
+	protection_kernel_nops = false;
+	galaxy_kernel_nops = false;
 	throttle_counter = 0;
 	nop_on_since_ms = 0;
 	nop_on_accum_ms = 0;
 	prev_nop_on_accum_ms = 0;
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	kernel_throttle_initialized = true;
+#endif
 
 	BroadcastKernelThrottleState();
+	k_spin_unlock(&kernel_throttle_lock, key);
 }
 
-/* must only be called when throttle state changes */
-static void SendKernelThrottlingMessage(bool throttle)
+/* Called with kernel_throttle_lock held. Either requester can keep NOPs active. */
+static void UpdateKernelThrottleState(void)
 {
-	/* The LLK uses fast = even, slow = odd, but for debug purposes, they'd like to
-	 * know how many times throttling has happened. Just in case CMFW somehow gets
-	 * out of sync internally, double-check the parity.
+	bool throttle = protection_kernel_nops || galaxy_kernel_nops;
+
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	/* Combine falling requests with this pass's Galaxy phase before sending OFF.
+	 * A newly asserted protection request can still send ON immediately.
 	 */
-	throttle_counter++;
-	if ((throttle_counter & 1) != throttle) {
-		throttle_counter++;
+	if (!throttle && kernel_throttle_dvfs_depth != 0) {
+		return;
 	}
+#endif
+
+	if ((throttle_counter & 1U) == throttle) {
+		return;
+	}
+
+	/* LLK interprets even as fast and odd as slow. Count only effective edges. */
+	throttle_counter++;
 
 	/* Accumulate NOP-on time: stamp the start on the rising edge, bank the
 	 * elapsed interval on the falling edge. Centralised here so every edge
@@ -221,13 +255,97 @@ static void SendKernelThrottlingMessage(bool throttle)
 	BroadcastKernelThrottleState();
 }
 
+static void UpdateProtectionKernelThrottle(bool start, bool stop)
+{
+	k_spinlock_key_t key = k_spin_lock(&kernel_throttle_lock);
+
+	protection_kernel_nops = (protection_kernel_nops || start) && !stop;
+	UpdateKernelThrottleState();
+	k_spin_unlock(&kernel_throttle_lock, key);
+}
+
+void SetGalaxyKernelThrottle(bool enable)
+{
+	k_spinlock_key_t key = k_spin_lock(&kernel_throttle_lock);
+
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+	galaxy_kernel_nops = enable && KernelThrottleAvailable();
+#else
+	galaxy_kernel_nops = enable;
+#endif
+	UpdateKernelThrottleState();
+	k_spin_unlock(&kernel_throttle_lock, key);
+}
+
+#ifdef CONFIG_TT_GALAXY_POWER_CONTROLLER
+struct kernel_throttle_status GetKernelThrottleStatus(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&kernel_throttle_lock);
+	struct kernel_throttle_status status = {
+		.available = KernelThrottleAvailable(),
+		.protection_nops = protection_kernel_nops,
+		.galaxy_nops = galaxy_kernel_nops,
+		.effective_nops = (throttle_counter & 1U) != 0,
+	};
+
+	k_spin_unlock(&kernel_throttle_lock, key);
+	return status;
+}
+
+void BeginKernelThrottleDvfs(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&kernel_throttle_lock);
+
+	kernel_throttle_dvfs_depth++;
+	k_spin_unlock(&kernel_throttle_lock, key);
+}
+
+void EndKernelThrottleDvfs(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&kernel_throttle_lock);
+
+	kernel_throttle_dvfs_depth--;
+	UpdateKernelThrottleState();
+	k_spin_unlock(&kernel_throttle_lock, key);
+}
+
+void BeginKernelThrottleReset(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&kernel_throttle_lock);
+
+	kernel_throttle_reset_depth++;
+	galaxy_kernel_nops = false;
+	UpdateKernelThrottleState();
+	k_spin_unlock(&kernel_throttle_lock, key);
+}
+
+void EndKernelThrottleReset(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&kernel_throttle_lock);
+
+	kernel_throttle_reset_depth--;
+	BroadcastKernelThrottleState();
+	k_spin_unlock(&kernel_throttle_lock, key);
+}
+
+void SetKernelThrottleTensixEnabled(bool enable)
+{
+	k_spinlock_key_t key = k_spin_lock(&kernel_throttle_lock);
+
+	tensixes_enabled = enable;
+	k_spin_unlock(&kernel_throttle_lock, key);
+}
+#endif
+
 static void doppler_tensix_state_callback(const struct zbus_channel *chan)
 {
 	const struct tensix_state_msg *msg = zbus_chan_const_msg(chan);
+	k_spinlock_key_t key = k_spin_lock(&kernel_throttle_lock);
 
 	tensixes_enabled = msg->enable;
 
 	BroadcastKernelThrottleState();
+	k_spin_unlock(&kernel_throttle_lock, key);
 }
 
 ZBUS_LISTENER_DEFINE(doppler_tensix_state_listener, doppler_tensix_state_callback);
@@ -314,7 +432,6 @@ static void UpdateThrottlerArb(ThrottlerId id)
 static uint16_t board_power_history[1000];
 static uint16_t *board_power_history_cursor = board_power_history;
 static uint32_t board_power_sum;
-static bool kernel_nops_enabled;
 
 static uint8_t t2_count;
 static uint8_t t3_count;
@@ -379,13 +496,8 @@ static void UpdateDoppler(const TelemetryInternalData *telemetry)
 
 	bool critical_throttling = t2_triggered || t3_triggered;
 
-	bool new_kernel_nops_enabled =
-		((kernel_nops_enabled || start_nops) && !stop_nops) || critical_throttling;
-
-	if (new_kernel_nops_enabled != kernel_nops_enabled) {
-		kernel_nops_enabled = new_kernel_nops_enabled;
-		SendKernelThrottlingMessage(kernel_nops_enabled);
-	}
+	UpdateProtectionKernelThrottle(start_nops || critical_throttling,
+				       stop_nops && !critical_throttling);
 
 	EnableArbMax(aiclk_arb_max_doppler_critical, critical_throttling);
 }
@@ -419,12 +531,7 @@ static void UpdateKernelThrottler(float current_power, float tdp_limit)
 		stop_nops = GetAiclkTarg() >= stop_freq && current_power < tdp_limit;
 	}
 
-	bool new_kernel_nops_enabled = ((kernel_nops_enabled || start_nops) && !stop_nops);
-
-	if (new_kernel_nops_enabled != kernel_nops_enabled) {
-		kernel_nops_enabled = new_kernel_nops_enabled;
-		SendKernelThrottlingMessage(kernel_nops_enabled);
-	}
+	UpdateProtectionKernelThrottle(start_nops, stop_nops);
 }
 
 void CalculateThrottlers(void)
@@ -463,13 +570,11 @@ uint8_t ThrottlerSetKernelThrottlerEnabled(uint32_t enabled)
 
 	LOG_INF("kernel throttler at aiclk floor %s", enabled ? "enabled" : "disabled");
 
-	/* Release NOPs immediately if the feature is being disabled while active. */
-	if (!enabled && kernel_nops_enabled) {
-		kernel_nops_enabled = false;
-		SendKernelThrottlingMessage(false);
-	}
-
 	UpdateTelemetryKernelThrottler((bool)enabled, kernel_throttler_stop_nops_freq);
+	/* Doppler controls the protection request while its board-power path is active. */
+	if (!enabled && !DopplerActive()) {
+		UpdateProtectionKernelThrottle(false, true);
+	}
 	return 0;
 }
 
@@ -556,7 +661,11 @@ uint32_t GetStartNOPCount(void)
 	/* throttle_counter increments on every throttle-state change.
 	 * Need to convert transition count to NOP start count
 	 */
-	return (throttle_counter + 1) >> 1;
+	k_spinlock_key_t key = k_spin_lock(&kernel_throttle_lock);
+	uint32_t count = (throttle_counter + 1) >> 1;
+
+	k_spin_unlock(&kernel_throttle_lock, key);
+	return count;
 }
 
 uint32_t GetNOPOnAccumulatedTime(void)
@@ -565,11 +674,15 @@ uint32_t GetNOPOnAccumulatedTime(void)
 	 * accumulated time. Wraps at ~49.7 days of cumulative NOP-on time; consumers
 	 * must difference samples with unsigned (modular) arithmetic.
 	 */
-	if (kernel_nops_enabled) {
-		return nop_on_accum_ms + (k_uptime_get_32() - nop_on_since_ms);
-	} else {
-		return nop_on_accum_ms;
+	k_spinlock_key_t key = k_spin_lock(&kernel_throttle_lock);
+	uint32_t accumulated_ms = nop_on_accum_ms;
+
+	if (throttle_counter & 1U) {
+		accumulated_ms += k_uptime_get_32() - nop_on_since_ms;
 	}
+
+	k_spin_unlock(&kernel_throttle_lock, key);
+	return accumulated_ms;
 }
 
 uint32_t GetNOPOnDuration(uint32_t window_ms)

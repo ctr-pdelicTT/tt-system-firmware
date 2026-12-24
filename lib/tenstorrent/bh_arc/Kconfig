@@ -98,6 +98,87 @@ config TT_SMC_RECOVERY
 	help
 	  Enable to build smc recovery image.
 
+config TT_GALAXY_POWER_CONTROLLER
+	bool "Galaxy BMC input power controller"
+	depends on !TT_SMC_RECOVERY
+	depends on (ARC && (BOARD_REVISION_GALAXY || BOARD_REVISION_GALAXY_REVC || \
+		    BOARD_REVISION_GALAXY_CF)) || (ZTEST && TT_BH_ARC_EMUL)
+	default y if BOARD_REVISION_GALAXY_REVC
+	help
+	  Accept paired BMC power and limit values in watts per ASIC. With fixed
+	  NOP testing disabled, the first complete sample activates PI control.
+
+if TT_GALAXY_POWER_CONTROLLER
+
+config TT_GALAXY_POWER_FIXED_NOP_TEST
+	bool "Fixed-duty Galaxy NOP hardware validation"
+	default y if BOARD_REVISION_GALAXY_REVC
+	help
+	  Run Galaxy NOP PWM with a fixed duty during normal mission operation.
+	  Leave AICLK under the original frequency management and ignore BMC
+	  input for Galaxy control. Intended for temporary hardware validation.
+
+config TT_GALAXY_POWER_FIXED_NOP_TEST_DUTY
+	int "Fixed Galaxy NOP duty percent"
+	depends on TT_GALAXY_POWER_FIXED_NOP_TEST
+	default 90
+	range 0 100
+
+config TT_GALAXY_POWER_KP
+	int "Proportional gain in kHz per watt per ASIC"
+	default 600
+	range 0 320000
+
+config TT_GALAXY_POWER_KI
+	int "Integral gain in kHz per watt-second per ASIC"
+	default 15000
+	range 0 320000
+
+config TT_GALAXY_POWER_LEAK_MS
+	int "Integrator leak time constant in milliseconds"
+	default 10000
+	range 1 60000
+
+config TT_GALAXY_POWER_TIMEOUT_MS
+	int "BMC input power timeout in milliseconds"
+	default 5000
+	range 1 60000
+
+config TT_GALAXY_POWER_NOP_RANGE_MHZ
+	int "Galaxy virtual frequency extension below Fmin"
+	default 200
+	range 1 1000
+	help
+	  The full virtual range from Fmax to Fmin minus this extension
+	  drives both the AICLK ceiling and NOP duty. Physical Fmin is unchanged.
+
+config TT_GALAXY_POWER_NOP_PWM_PERIOD_MS
+	int "Galaxy NOP PWM period in milliseconds"
+	default 20
+	range 2 100
+	help
+	  PWM runs on the nominal 1 ms DVFS worker. Each period has one slot
+	  per millisecond. Validate pulse visibility and power ripple on hardware.
+
+config TT_GALAXY_POWER_FAILSAFE_NOP_DUTY
+	int "Minimum Galaxy NOP duty percent after BMC timeout"
+	default 60
+	range 1 100
+	help
+	  Applied at Fmin after previously valid communication expires.
+	  Rounded up to a whole PWM slot. Calibrate on Galaxy hardware.
+
+config TT_GALAXY_POWER_RELEASE_RATE_MHZ_PER_SEC
+	int "Galaxy recovery relaxation rate in virtual MHz per second"
+	default 100
+	range 1 10000
+	help
+	  Limit how quickly Galaxy releases its own restriction after a
+	  protection override or BMC timeout. Stronger demand is immediate.
+	  Calibrate this rate on Galaxy hardware.
+
+endif # TT_GALAXY_POWER_CONTROLLER
+
 config TT_BH_ARC_WDT_FEED_INTERVAL
 	int "Feed interval for watchdog (ms)"
 	default 250
